@@ -928,6 +928,7 @@ const app = {
         else localStorage.removeItem('sg_pw_keep');
       } catch {}
       await Promise.all([this.loadHidden(), this.loadFavorites(), this.buildTree(this.rootDriveId)]);
+      this._rememberEmail().catch(() => {}); // background, non-blocking
       this._repairFavMtime().then(() => this._repairFavDims()).catch(() => {}); // background, non-blocking
       this.navStack = [];
       this.navTo(this.rootDriveId, CONFIG.ROOT_NAME);
@@ -960,10 +961,20 @@ const app = {
           },
           error_callback: e => rej(new Error(e.message||'Auth failed'))
         });
-        this._tokenClient.requestAccessToken();
+        // Known account: skip the account chooser. Forced re-auth (wrong account?) always shows it
+        const hint = force ? null : localStorage.getItem('sg_email');
+        this._tokenClient.requestAccessToken(hint ? { prompt: '', login_hint: hint } : {});
       };
       ck();
     });
+  },
+
+  // Remember which account worked, for login_hint on the next login
+  async _rememberEmail() {
+    const r = await Drive._fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+    if (!r.ok) return;
+    const email = (await r.json()).user?.emailAddress;
+    if (email && Drive.token) localStorage.setItem('sg_email', email); // no token = logged out meanwhile
   },
 
   _setToken(r) {
@@ -999,7 +1010,8 @@ const app = {
           res();
         };
         this._tokenClient.error_callback = e => rej(e);
-        this._tokenClient.requestAccessToken({ prompt: '' });
+        const hint = localStorage.getItem('sg_email');
+        this._tokenClient.requestAccessToken(hint ? { prompt: '', login_hint: hint } : { prompt: '' });
       });
     } catch (e) {
       console.warn('토큰 자동 갱신 실패:', e);
@@ -1011,6 +1023,7 @@ const app = {
     Drive.token=null; this.key=null; this.treeCache={};
     localStorage.removeItem('sg_token');
     localStorage.removeItem('sg_token_expiry');
+    localStorage.removeItem('sg_email');
     localStorage.removeItem('sg_lucky');
     localStorage.removeItem('sg_r1000');
     sessionStorage.removeItem('sg_pw');
